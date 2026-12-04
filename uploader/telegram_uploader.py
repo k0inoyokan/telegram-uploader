@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-from telethon import TelegramClient
+from telethon import TelegramClient  # type: ignore[import-not-found]
 
 from uploader.captions import build_caption
 from uploader.config import Settings
