@@ -1,56 +1,56 @@
-# Telegram Video Uploader
+# Загрузчик видео в Telegram
 
-An unattended Telegram userbot that scans a mounted video directory, prepares files as H.264/AAC MP4, uploads them to the General forum topic, copies each post into a configured topic, and archives successfully uploaded originals beside their source files.
+Автоматический пользовательский бот Telegram сканирует подключённую папку с видео, подготавливает файлы в формате MP4 с кодеками H.264/AAC, загружает их в общую тему форума, копирует каждую публикацию в указанную тему и перемещает успешно загруженные исходники в архив рядом с исходными файлами.
 
-## Requirements
+## Требования
 
-- Docker Engine and Docker Compose
-- A running Tor container named `tor`, with its SOCKS5 listener available at `127.0.0.1:9050`
-- Telegram API credentials from <https://my.telegram.org>
-- A Telegram account that can post in the target group and its topics
+- Docker Engine и Docker Compose
+- Tor, запущенный непосредственно на Raspberry Pi; SOCKS5-прокси должен быть доступен по адресу `127.0.0.1:9050`
+- Учётные данные Telegram API с сайта <https://my.telegram.org>
+- Аккаунт Telegram с правом публикации в целевой группе и её темах
 
-The uploader shares the network namespace of the existing `tor` container. Start Tor before starting the uploader. Since both containers share localhost, Tor must listen on port `9050` in that namespace.
+Контейнер загрузчика использует сеть хоста, чтобы подключаться к Tor на Raspberry Pi по адресу `127.0.0.1:9050`. Перед запуском загрузчика запустите Tor на Raspberry Pi.
 
-## Configuration
+## Настройка
 
-Copy `.env.example` to `.env` and set:
+Скопируйте `.env.example` в `.env` и задайте следующие параметры:
 
-- `API_ID` and `API_HASH`: Telegram application credentials
-- `CHAT_ID`: numeric group ID, for example `-1001234567890`
-- `THREAD_ID`: set to `1` for the General topic
-- `FORWARD_THREAD_ID`: destination topic ID in the same group
-- `SRC_VIDEOS_DIR`: absolute path to the host video directory; on Windows, prefer forward slashes, for example `C:/Users/name/Videos`
+- `API_ID` и `API_HASH` — учётные данные приложения Telegram
+- `CHAT_ID` — числовой идентификатор группы, например `-1001234567890`
+- `THREAD_ID` — идентификатор общей темы; укажите `1`
+- `FORWARD_THREAD_ID` — идентификатор темы в этой же группе, куда нужно копировать публикации
+- `SRC_VIDEOS_DIR` — абсолютный путь к папке с видео на Raspberry Pi, например `/home/pi/Videos`
 
-The host path is mounted at `/app/videos` inside the container. Originals are moved to `uploaded_archive` inside each source folder after every part has been uploaded and copied. Temporary media is created under `tmp_chunks` and removed when processing completes or fails. Leftovers from an abrupt container stop are cleared at the next startup. The `data` mount stores the Telethon login session.
+Папка с хоста подключается внутри контейнера по пути `/app/videos`. После загрузки и копирования всех частей исходные файлы перемещаются в папку `uploaded_archive` внутри соответствующих папок. Временные файлы создаются в `tmp_chunks` и удаляются после завершения или сбоя обработки. Если контейнер завершится аварийно, оставшиеся временные файлы будут удалены при следующем запуске. В подключённой папке `data` хранится сессия Telethon.
 
-## Run
+## Запуск
 
-On first startup, run in the foreground so Telethon can request the account phone number and login code:
+При первом запуске выполните команду в активном терминале: Telethon запросит номер телефона аккаунта и код входа.
 
 ```sh
 docker compose up --build
 ```
 
-After the session has been created in `data`, stop the foreground process and run it in the background:
+После успешного входа Telethon сохранит сессию в папке `data`. Чтобы остановить работающий в терминале процесс, нажмите `Ctrl+C`. Затем запустите сервис в фоновом режиме:
 
 ```sh
 docker compose up -d
 docker compose logs -f uploader
 ```
 
-The service scans after startup and then every 600 seconds. It retries files that fail on a later scan. Stop it with `docker compose down`.
+Сервис выполняет сканирование при запуске, а затем каждые 600 секунд. Если обработка файла завершится ошибкой, сервис повторит попытку при следующем сканировании. Чтобы остановить сервис, выполните `docker compose down`.
 
-## Processing behavior
+## Обработка файлов
 
-- Scans recursively and sorts video paths alphabetically, ignoring `uploaded_archive` and `tmp_chunks` directories.
-- Leaves H.264 MP4 files unchanged, remuxes H.264 in other containers, and transcodes other video codecs with libx264 CRF 22 / fast preset and AAC 128 kbit/s.
-- Splits outputs above 3.9 GiB using stream copy. Each produced segment is checked against the size limit; segment duration is reduced and retried if any segment is too large.
-- Uploads to `THREAD_ID`, then sends the returned Telegram media as a new message in `FORWARD_THREAD_ID` so the copied post has no forward attribution.
-- Archives the original only after every upload and topic copy succeeds.
+- Рекурсивно сканирует папки и сортирует пути к видео по алфавиту; пропускает папки `uploaded_archive` и `tmp_chunks`.
+- Не изменяет MP4-файлы с видео в формате H.264, для H.264 в других контейнерах выполняет перепаковку, а остальные видеокодеки перекодирует с помощью libx264 (CRF 22, пресет `fast`) и AAC (128 кбит/с).
+- Разбивает файлы размером более 3,9 ГиБ без перекодирования. Проверяет размер каждого сегмента; если сегмент превышает ограничение, уменьшает длительность сегментов и повторяет разбиение.
+- Загружает файлы в тему `THREAD_ID`, затем отправляет полученные медиафайлы новым сообщением в `FORWARD_THREAD_ID`, чтобы копия публикации не содержала отметку о пересылке.
+- Перемещает исходный файл в архив, только если все части загружены и скопированы в целевую тему.
 
-The account must be eligible to upload files of this size. Telegram limits and account eligibility may change independently of this application.
+Аккаунт должен иметь право загружать файлы такого размера. Ограничения Telegram и доступность загрузки могут меняться независимо от этого приложения.
 
-## Local tests
+## Запуск тестов
 
 ```sh
 python3 -m unittest discover -s tests -v
