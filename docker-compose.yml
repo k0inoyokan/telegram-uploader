@@ -3,7 +3,7 @@ services:
     build: .
     image: telegram-uploader
     container_name: uploader
-    network_mode: "container:tor"
+    network_mode: host
     restart: on-failure:5
     tty: true
     stdin_open: true
